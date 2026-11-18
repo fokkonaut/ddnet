@@ -277,6 +277,14 @@ public:
 	// clientside only: antiping
 	void SetAntiPingInterfereCallback(FAntiPingInterfereCallback Callback);
 
+	class CExtData
+	{
+	public:
+		bool m_IsLocal = false;
+		bool m_Afk = false;
+		bool m_Paused = false;
+	};
+
 private:
 	CTeamsCore *m_pTeams;
 	int m_MoveRestrictions;

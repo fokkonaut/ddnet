@@ -130,6 +130,9 @@ public:
 	int m_MaxTeamSize;
 
 	int m_NumDDRaceTeams;
+
+	bool m_PredictEmoticons;
+	bool m_PredictEyeEmote;
 };
 
 class CSnapEntities
@@ -470,6 +473,8 @@ public:
 		int m_Emoticon;
 		float m_EmoticonStartFraction;
 		int m_EmoticonStartTick;
+		int m_LastRecvEmoticon;
+		int m_LastPredictedEmoticon;
 
 		bool m_Solo;
 		bool m_Jetpack;
@@ -710,6 +715,7 @@ public:
 	bool AntiPingGunfire() const;
 	bool Predict() const;
 	bool PredictDummy() const;
+	void CreatePredictedEmoticon(int EmoticonId, int Id, int Conn);
 
 	const CTuningParams *GetTuning(int i) const { return &m_aTuningList[i]; }
 	ColorRGBA GetDDTeamColor(int DDTeam, float Lightness = 0.5f) const;
@@ -951,6 +957,28 @@ private:
 	void UpdateSpectatorCursor();
 	void UpdateRenderedCharacters();
 	void HandlePredictedEvents(int Tick);
+
+	class CPredictedEmoticon
+	{
+	public:
+		int m_EmoticonId;
+		int m_ClientId;
+		int m_Tick;
+
+		bool m_Handled = false;
+
+		CPredictedEmoticon(int EmoticonId, int ClientId, int Tick) :
+			m_EmoticonId(EmoticonId), m_ClientId(ClientId), m_Tick(Tick)
+		{
+		}
+	};
+
+	std::vector<CPredictedEmoticon> m_PredictedEmoticons;
+
+	void CreatePredictedEmoticon(const CPredictedEmoticon &NewEmoticon);
+	bool CheckPredictedEmoticonHandled(const CPredictedEmoticon &CheckEmoticon);
+	void HandlePredictedEmoticons(int Tick);
+	void StartEmoticon(int ClientId, int EmoticonId, int Conn);
 
 	void OnInput(const IInput::CEvent &Event);
 

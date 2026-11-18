@@ -95,7 +95,7 @@ void CEmoticon::OnRender()
 		if(m_WasActive && m_SelectedEmote != -1)
 			Emote(m_SelectedEmote);
 		if(m_WasActive && m_SelectedEyeEmote != -1)
-			EyeEmote(m_SelectedEyeEmote);
+			EyeEmote(m_SelectedEyeEmote, g_Config.m_ClEyeDuration);
 		m_WasActive = false;
 		return;
 	}
@@ -209,37 +209,42 @@ void CEmoticon::Emote(int Emoticon)
 	CNetMsg_Cl_Emoticon Msg;
 	Msg.m_Emoticon = Emoticon;
 	Client()->SendPackMsgActive(&Msg, MSGFLAG_VITAL);
+	GameClient()->CreatePredictedEmoticon(Emoticon, GameClient()->m_aLocalIds[g_Config.m_ClDummy], g_Config.m_ClDummy);
 
 	if(g_Config.m_ClDummyCopyMoves)
 	{
 		CMsgPacker MsgDummy(NETMSGTYPE_CL_EMOTICON, false);
 		MsgDummy.AddInt(Emoticon);
 		Client()->SendMsg(!g_Config.m_ClDummy, &MsgDummy, MSGFLAG_VITAL);
+		if(Client()->DummyConnected() && g_Config.m_ClPredictDummy)
+		{
+			GameClient()->CreatePredictedEmoticon(Emoticon, GameClient()->m_aLocalIds[!g_Config.m_ClDummy], !g_Config.m_ClDummy);
+		}
 	}
 }
 
-void CEmoticon::EyeEmote(int Emote)
+void CEmoticon::EyeEmote(int Emote, int Duration)
 {
 	char aBuf[32];
 	switch(Emote)
 	{
 	case EMOTE_NORMAL:
-		str_format(aBuf, sizeof(aBuf), "/emote normal %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote normal %d", Duration);
 		break;
 	case EMOTE_PAIN:
-		str_format(aBuf, sizeof(aBuf), "/emote pain %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote pain %d", Duration);
 		break;
 	case EMOTE_HAPPY:
-		str_format(aBuf, sizeof(aBuf), "/emote happy %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote happy %d", Duration);
 		break;
 	case EMOTE_SURPRISE:
-		str_format(aBuf, sizeof(aBuf), "/emote surprise %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote surprise %d", Duration);
 		break;
 	case EMOTE_ANGRY:
-		str_format(aBuf, sizeof(aBuf), "/emote angry %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote angry %d", Duration);
 		break;
 	case EMOTE_BLINK:
-		str_format(aBuf, sizeof(aBuf), "/emote blink %d", g_Config.m_ClEyeDuration);
+		str_format(aBuf, sizeof(aBuf), "/emote blink %d", Duration);
 		break;
 	default:
 		dbg_assert_failed("Invalid Emote: %d", Emote);

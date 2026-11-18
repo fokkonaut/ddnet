@@ -316,7 +316,7 @@ void CMenus::RenderSettingsTee(CUIRect MainView)
 			{
 				*pEmote = CurrentEyeEmote;
 				if(GameClient()->m_GameInfo.m_AllowEyeWheel && (int)m_Dummy == g_Config.m_ClDummy)
-					GameClient()->m_Emoticon.EyeEmote(CurrentEyeEmote);
+					GameClient()->m_Emoticon.EyeEmote(CurrentEyeEmote, g_Config.m_ClEyeDuration);
 			}
 			Ui()->DoToolTip(&s_aEyeButtons[CurrentEyeEmote], &Button, Localize("Choose default eyes when joining a server"));
 			RenderTools()->RenderTee(CAnimState::GetIdle(), &EyeSkinInfo, CurrentEyeEmote, vec2(1.0f, 0.0f), vec2(Button.x + Button.w / 2.0f, Button.y + Button.h / 2.0f + OffsetToMid.y));

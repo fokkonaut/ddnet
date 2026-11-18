@@ -114,7 +114,7 @@ public:
 	int GetStrongWeakId() const { return m_StrongWeakId; }
 
 	CCharacter(CGameWorld *pGameWorld, int Id, CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended = nullptr);
-	void Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, bool IsLocal);
+	void Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, CCharacterCore::CExtData *pData);
 	void SetCoreWorld(CGameWorld *pGameWorld);
 
 	int m_LastSnapWeapon;
@@ -138,6 +138,10 @@ public:
 	// antiping
 	void AntiPingInterference(int ClientId, bool DisallowReset = false, bool HasToBeUnfrozen = false);
 	bool IsInterfering() const { return m_Interfering; }
+
+	bool m_EyeEmoteEnabled;
+	void SetEmote(int Emote, int Tick);
+	int GetEmote() { return m_Emote; }
 
 private:
 	// weapon info
@@ -187,6 +191,20 @@ private:
 	int m_LastTuneZoneTick;
 
 	bool m_Interfering;
+
+	int GetDefaultEmote();
+	int DetermineEyeEmote();
+	int m_EmoteType;
+	int m_EmoteStop;
+	int m_OverrideDefEmote;
+	int m_ServerEmote;
+	int m_Emote;
+	bool m_Afk;
+	bool m_Paused;
+	int m_LastAction;
+
+	int m_PredictedDefEmote;
+	int m_PredictedDefEmoteTick;
 };
 
 #endif
