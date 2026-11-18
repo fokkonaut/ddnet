@@ -390,7 +390,10 @@ void CConfigManager::SetGameSettingsReadOnly(bool ReadOnly)
 {
 	for(SConfigVariable *pVariable : m_vpGameVariables)
 	{
-		pVariable->m_ReadOnly = ReadOnly;
+		if(!ReadOnly || (pVariable->m_Flags & CFGFLAG_WRITEGAME) == 0)
+		{
+			pVariable->m_ReadOnly = ReadOnly;
+		}
 	}
 }
 

@@ -107,6 +107,7 @@ void CPlayer::Reset()
 		}
 	}
 	m_OverrideEmoteReset = -1;
+	m_LastEmote = 0;
 
 	GameServer()->Score()->PlayerData(m_ClientId)->Reset();
 

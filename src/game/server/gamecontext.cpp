@@ -831,6 +831,15 @@ void CGameContext::SendSettings(int ClientId) const
 	Server()->SendPackMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_NORECORD, ClientId);
 }
 
+void CGameContext::SendEmoteInfo(int ClientId) const
+{
+	CNetMsg_Sv_EmoteInfo Msg;
+	Msg.m_EmotionalTees = g_Config.m_SvEmotionalTees;
+	Msg.m_EmoticonDelay = g_Config.m_SvSpamprotection ? g_Config.m_SvEmoticonMsDelay : 0;
+	Msg.m_EyeEmoteDelay = g_Config.m_SvEyeEmoteChangeDelay;
+	Server()->SendPackMsg(&Msg, MSGFLAG_VITAL | MSGFLAG_NORECORD, ClientId);
+}
+
 void CGameContext::SendServerAlert(const char *pMessage)
 {
 	for(int ClientId = 0; ClientId < Server()->MaxClients(); ClientId++)
@@ -1871,6 +1880,7 @@ void CGameContext::OnClientConnected(int ClientId, void *pData)
 
 	SendMotd(ClientId);
 	SendSettings(ClientId);
+	SendEmoteInfo(ClientId);
 
 	Server()->ExpireServerInfo();
 }
@@ -3844,6 +3854,16 @@ void CGameContext::ConchainSettingUpdate(IConsole::IResult *pResult, void *pUser
 	}
 }
 
+void CGameContext::ConchainEmoteInfoUpdate(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
+{
+	pfnCallback(pResult, pCallbackUserData);
+	if(pResult->NumArguments())
+	{
+		CGameContext *pSelf = (CGameContext *)pUserData;
+		pSelf->SendEmoteInfo(-1);
+	}
+}
+
 void CGameContext::ConchainPracticeByDefaultUpdate(IConsole::IResult *pResult, void *pUserData, IConsole::FCommandCallback pfnCallback, void *pCallbackUserData)
 {
 	const int OldValue = g_Config.m_SvPracticeByDefault;
@@ -3953,6 +3973,11 @@ void CGameContext::OnConsoleInit()
 	Console()->Chain("sv_vote_kick_min", ConchainSettingUpdate, this);
 	Console()->Chain("sv_vote_spectate", ConchainSettingUpdate, this);
 	Console()->Chain("sv_spectator_slots", ConchainSettingUpdate, this);
+
+	Console()->Chain("sv_spamprotection", ConchainEmoteInfoUpdate, this);
+	Console()->Chain("sv_emotional_tees", ConchainEmoteInfoUpdate, this);
+	Console()->Chain("sv_emoticon_ms_delay", ConchainEmoteInfoUpdate, this);
+	Console()->Chain("sv_eye_emote_change_delay", ConchainEmoteInfoUpdate, this);
 
 	RegisterDDRaceCommands();
 	RegisterChatCommands();
@@ -5494,6 +5519,7 @@ void CGameContext::OnClientRejoin(int ClientId)
 	ReinitPlayerMap(ClientId, false);
 	SendStartMessages(ClientId);
 	SendSettings(ClientId);
+	SendEmoteInfo(ClientId);
 
 	// send clear vote options
 	CNetMsg_Sv_VoteClearOptions ClearMsg;

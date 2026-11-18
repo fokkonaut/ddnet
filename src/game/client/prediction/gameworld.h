@@ -99,6 +99,7 @@ public:
 		bool m_NoWeakHookAndBounce;
 		bool m_PredictEvents;
 		bool m_OldLaser;
+		bool m_PredictEyeEmote;
 	} m_WorldConfig;
 
 	bool m_IsValidCopy;
@@ -110,7 +111,7 @@ public:
 	bool IsLocalTeam(int OwnerId) const;
 	void OnModified() const;
 	void NetObjBegin(CTeamsCore Teams, int LocalClientId);
-	void NetCharAdd(int ObjId, CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, int GameTeam, bool IsLocal);
+	void NetCharAdd(int ObjId, CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, CCharacterCore::CExtData *pData, int GameTeam);
 	void NetObjAdd(int ObjId, int ObjType, const void *pObjData, const CNetObj_EntityEx *pDataEx);
 	void ResetDoorCollision();
 	void NetObjEnd();
@@ -148,7 +149,6 @@ public:
 
 	void CreatePredictedEvent(const CPredictedEvent &NewEvent);
 	bool CheckPredictedEventHandled(const CPredictedEvent &CheckEvent);
-	void PlayPredictedEvents(int Tick);
 
 	void CreatePredictedSound(vec2 Pos, int SoundId, int Id = -1);
 	void CreatePredictedExplosionEvent(vec2 Pos, int Id = -1);

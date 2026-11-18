@@ -36,7 +36,7 @@ public:
 	bool OnInput(const IInput::CEvent &Event) override;
 
 	void Emote(int Emoticon);
-	void EyeEmote(int EyeEmote);
+	void EyeEmote(int EyeEmote, int Duration);
 
 	bool IsActive() const { return m_Active; }
 };

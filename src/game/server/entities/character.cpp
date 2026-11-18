@@ -1395,6 +1395,12 @@ void CCharacter::Snap(int SnappingClient)
 	// OVERRIDE_NONE is the default value, the object is zeroed, so it would incorrectly become 0
 	DDNetCharacter.m_TuneZoneOverride = TuneZone::OVERRIDE_NONE;
 
+	DDNetCharacter.m_OverrideDefEmote = m_pPlayer->GetDefaultEmote();
+	if(m_pPlayer->m_EyeEmoteEnabled)
+	{
+		DDNetCharacter.m_Flags |= CHARACTERFLAG_EYEEMOTE_ENABLED;
+	}
+
 	Server()->SnapNewItem(TranslatedId, DDNetCharacter);
 }
 

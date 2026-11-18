@@ -586,6 +586,7 @@ void CGameClient::OnConnected()
 	m_Collision.Init(Layers());
 	m_GameWorld.m_Core.InitSwitchers(m_Collision.m_HighestSwitchNumber);
 	m_GameWorld.m_PredictedEvents.clear();
+	m_PredictedEmoticons.clear();
 	m_RaceHelper.Init(this);
 
 	// render loading before going through all components
@@ -680,6 +681,7 @@ void CGameClient::OnReset()
 	m_ReceivedDDNetPlayer = false;
 	m_ReceivedDDNetPlayerFinishTimes = false;
 	m_ReceivedDDNetPlayerFinishTimesMillis = false;
+	m_ReceivedEmoteInfoPacket = false;
 
 	m_Teams.Reset();
 	m_GameWorld.Clear();
@@ -1106,6 +1108,16 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 		return;
 	}
 
+	if(MsgId == NETMSGTYPE_SV_EMOTEINFO)
+	{
+		CNetMsg_Sv_EmoteInfo *pMsg = (CNetMsg_Sv_EmoteInfo *)pRawMsg;
+		g_Config.m_SvEmotionalTees = pMsg->m_EmotionalTees;
+		g_Config.m_SvEmoticonMsDelay = pMsg->m_EmoticonDelay;
+		g_Config.m_SvEyeEmoteChangeDelay = pMsg->m_EyeEmoteDelay;
+		m_ReceivedEmoteInfoPacket = true;
+		return;
+	}
+
 	if(Dummy)
 	{
 		if(MsgId == NETMSGTYPE_SV_READYTOENTER)
@@ -1140,10 +1152,12 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 	{
 		CNetMsg_Sv_Emoticon *pMsg = (CNetMsg_Sv_Emoticon *)pRawMsg;
 
-		// apply
-		m_aClients[pMsg->m_ClientId].m_Emoticon = pMsg->m_Emoticon;
-		m_aClients[pMsg->m_ClientId].m_EmoticonStartTick = Client()->GameTick(Conn);
-		m_aClients[pMsg->m_ClientId].m_EmoticonStartFraction = Client()->IntraGameTickSincePrev(Conn);
+		const int Tick = Client()->GameTick(g_Config.m_ClDummy);
+		if(!CheckPredictedEmoticonHandled(CPredictedEmoticon(pMsg->m_Emoticon, pMsg->m_ClientId, Tick)))
+		{
+			StartEmoticon(pMsg->m_ClientId, pMsg->m_Emoticon, Conn);
+		}
+		LegacyDetectEmoticonDelay(pMsg->m_ClientId, Tick);
 	}
 	else if(MsgId == NETMSGTYPE_SV_SOUNDGLOBAL)
 	{
@@ -1599,6 +1613,8 @@ static CGameInfo GetGameInfo(const CNetObj_GameInfoEx *pInfoEx, int InfoExSize, 
 	Info.m_MaxTeamSize = 0;
 	Info.m_NumDDRaceTeams = 65; // `TEAM_SUPER + 1`, fallback for ddrace64 servers
 	Info.m_OldLaser = false;
+	Info.m_PredictEmoticons = true;
+	Info.m_PredictEyeEmote = Race;
 
 	if(Version >= 0)
 	{
@@ -1675,6 +1691,11 @@ static CGameInfo GetGameInfo(const CNetObj_GameInfoEx *pInfoEx, int InfoExSize, 
 		const int NumDDRaceTeams = pInfoEx->m_NumDDRaceTeams;
 		Info.m_NumDDRaceTeams = NumDDRaceTeams > TEAM_FLOCK + 1 && NumDDRaceTeams <= NUM_DDRACE_TEAMS ? NumDDRaceTeams : NUM_DDRACE_TEAMS;
 		Info.m_OldLaser = Flags2 & GAMEINFOFLAG2_OLD_LASER;
+	}
+	if(Version >= 13)
+	{
+		Info.m_PredictEmoticons = Flags2 & GAMEINFOFLAG2_PREDICT_EMOTICONS;
+		Info.m_PredictEyeEmote = Flags2 & GAMEINFOFLAG2_PREDICT_EYEEMOTE;
 	}
 
 	return Info;
@@ -2751,6 +2772,7 @@ void CGameClient::OnPredict()
 		}
 
 		HandlePredictedEvents(Tick);
+		HandlePredictedEmoticons(Tick);
 	}
 
 	// detect mispredictions of other players and make corrections smoother when possible
@@ -3003,6 +3025,8 @@ void CGameClient::CClientData::Reset()
 	m_Emoticon = 0;
 	m_EmoticonStartFraction = 0;
 	m_EmoticonStartTick = -1;
+	m_LastRecvEmoticon = -1;
+	m_LastPredictedEmoticon = 0;
 
 	m_Solo = false;
 	m_Jetpack = false;
@@ -3499,6 +3523,7 @@ void CGameClient::UpdatePrediction()
 	m_GameWorld.m_WorldConfig.m_NoWeakHookAndBounce = m_GameInfo.m_NoWeakHookAndBounce;
 	m_GameWorld.m_WorldConfig.m_PredictEvents = m_GameInfo.m_PredictEvents;
 	m_GameWorld.m_WorldConfig.m_OldLaser = m_GameInfo.m_OldLaser;
+	m_GameWorld.m_WorldConfig.m_PredictEyeEmote = m_GameInfo.m_PredictEyeEmote;
 
 	if(!m_Snap.m_pLocalCharacter)
 	{
@@ -3604,11 +3629,14 @@ void CGameClient::UpdatePrediction()
 	for(int i = 0; i < MAX_CLIENTS; i++)
 		if(m_Snap.m_aCharacters[i].m_Active)
 		{
-			bool IsLocal = (i == m_Snap.m_LocalClientId || (PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy]));
+			CCharacterCore::CExtData Data;
+			Data.m_IsLocal = (i == m_Snap.m_LocalClientId || (PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy]));
+			Data.m_Afk = m_aClients[i].m_Afk;
+			Data.m_Paused = m_aClients[i].m_Paused || m_aClients[i].m_Spec;
 			int GameTeam = IsTeamPlay() ? m_aClients[i].m_Team : i;
 			m_GameWorld.NetCharAdd(i, &m_Snap.m_aCharacters[i].m_Cur,
 				m_Snap.m_aCharacters[i].m_HasExtendedData ? &m_Snap.m_aCharacters[i].m_ExtendedData : nullptr,
-				GameTeam, IsLocal);
+				&Data, GameTeam);
 		}
 
 	for(const CSnapEntities &EntData : SnapEntities())
@@ -3811,6 +3839,8 @@ void CGameClient::UpdateRenderedCharacters()
 				if(g_Config.m_ClAntiPingSmooth)
 					Pos = GetSmoothPos(i);
 			}
+
+			m_aClients[i].m_RenderCur.m_Emote = pChar->GetEmote();
 		}
 		m_aClients[i].m_RenderPos = Pos;
 		if(Predict() && i == m_Snap.m_LocalClientId)
@@ -3864,6 +3894,155 @@ void CGameClient::HandlePredictedEvents(const int Tick)
 			++EventsIterator;
 		}
 	}
+}
+
+void CGameClient::CreatePredictedEmoticon(int EmoticonId, int Id)
+{
+	CPredictedEmoticon Emoticon(EmoticonId, Id, Client()->GameTick(g_Config.m_ClDummy));
+	CreatePredictedEmoticon(Emoticon);
+}
+
+void CGameClient::CreatePredictedEmoticon(const CPredictedEmoticon &NewEmoticon)
+{
+	if(!g_Config.m_ClPredictEmotes || !m_GameInfo.m_PredictEmoticons)
+		return;
+
+	// prediction is ran multiple times per tick, check if emoticon already exists
+	const auto It = std::find_if(
+		m_PredictedEmoticons.begin(),
+		m_PredictedEmoticons.end(),
+		[NewEmoticon](const CPredictedEmoticon &Emoticon) {
+			return Emoticon.m_EmoticonId == NewEmoticon.m_EmoticonId && Emoticon.m_ClientId == NewEmoticon.m_ClientId && Emoticon.m_Tick == NewEmoticon.m_Tick;
+		});
+
+	if(It == m_PredictedEmoticons.end())
+	{
+		m_PredictedEmoticons.push_back(NewEmoticon);
+	}
+}
+
+bool CGameClient::CheckPredictedEmoticonHandled(const CPredictedEmoticon &CheckEmoticon)
+{
+	// emoticons could be delayed by ping, so don't check for exact tick match
+	auto It = std::find_if(
+		m_PredictedEmoticons.begin(),
+		m_PredictedEmoticons.end(),
+		[CheckEmoticon](const CPredictedEmoticon &Emoticon) {
+			return Emoticon.m_Handled == true && Emoticon.m_EmoticonId == CheckEmoticon.m_EmoticonId &&
+			       Emoticon.m_ClientId == CheckEmoticon.m_ClientId && Emoticon.m_Tick <= CheckEmoticon.m_Tick;
+		});
+
+	if(It == m_PredictedEmoticons.end())
+	{
+		return false;
+	}
+
+	// remove the emoticon after it has been confirmed played
+	m_PredictedEmoticons.erase(It);
+	return true;
+}
+
+void CGameClient::HandlePredictedEmoticons(int Tick)
+{
+	auto EmoticonsIterator = m_PredictedEmoticons.begin();
+	while(EmoticonsIterator != m_PredictedEmoticons.end())
+	{
+		if(!EmoticonsIterator->m_Handled && EmoticonsIterator->m_Tick <= Tick)
+		{
+			auto &&CheckPreventEmote = [&](int64_t LastEmote, int64_t DelayInMs) {
+				return (LastEmote * (int64_t)1000) + (int64_t)Client()->GameTickSpeed() * DelayInMs <= ((int64_t)Tick * (int64_t)1000);
+			};
+
+			const int Id = EmoticonsIterator->m_ClientId;
+			if(Id >= 0 && CheckPreventEmote((int64_t)m_aClients[Id].m_LastPredictedEmoticon, (int64_t)g_Config.m_SvEmoticonMsDelay))
+			{
+				m_aClients[Id].m_LastPredictedEmoticon = Tick;
+				StartEmoticon(Id, EmoticonsIterator->m_EmoticonId, g_Config.m_ClDummy); // Possibly support ClPredictionMargin in the future
+				EmoticonsIterator->m_Handled = true;
+				++EmoticonsIterator;
+				continue;
+			}
+
+			// drop prevented emoticon, if valid server confirm can fall through to StartEmoticon
+			EmoticonsIterator = m_PredictedEmoticons.erase(EmoticonsIterator);
+		}
+		else if(Tick - EmoticonsIterator->m_Tick > 3 * Client()->GameTickSpeed()) // 3 seconds
+		{
+			// remove too old emoticons
+			EmoticonsIterator = m_PredictedEmoticons.erase(EmoticonsIterator);
+		}
+		else
+		{
+			++EmoticonsIterator;
+		}
+	}
+}
+
+void CGameClient::StartEmoticon(int ClientId, int EmoticonId, int Conn)
+{
+	// apply
+	m_aClients[ClientId].m_Emoticon = EmoticonId;
+	m_aClients[ClientId].m_EmoticonStartTick = Client()->GameTick(Conn);
+	m_aClients[ClientId].m_EmoticonStartFraction = Client()->IntraGameTickSincePrev(Conn);
+
+	CCharacter *pChr = m_PredictedWorld.GetCharacterById(ClientId);
+	if(g_Config.m_SvEmotionalTees != 1 || !pChr || !pChr->EyeEmoteEnabled())
+		return;
+
+	int EmoteType = EMOTE_NORMAL;
+	switch(EmoticonId)
+	{
+	case EMOTICON_EXCLAMATION:
+	case EMOTICON_GHOST:
+	case EMOTICON_QUESTION:
+	case EMOTICON_WTF:
+		EmoteType = EMOTE_SURPRISE;
+		break;
+	case EMOTICON_DOTDOT:
+	case EMOTICON_DROP:
+	case EMOTICON_ZZZ:
+		EmoteType = EMOTE_BLINK;
+		break;
+	case EMOTICON_EYES:
+	case EMOTICON_HEARTS:
+	case EMOTICON_MUSIC:
+		EmoteType = EMOTE_HAPPY;
+		break;
+	case EMOTICON_OOP:
+	case EMOTICON_SORRY:
+	case EMOTICON_SUSHI:
+		EmoteType = EMOTE_PAIN;
+		break;
+	case EMOTICON_DEVILTEE:
+	case EMOTICON_SPLATTEE:
+	case EMOTICON_ZOMG:
+		EmoteType = EMOTE_ANGRY;
+		break;
+	default:
+		break;
+	}
+
+	const int StopTick = m_PredictedWorld.GameTick() + 2 * m_PredictedWorld.GameTickSpeed();
+	pChr->SetEmote(EmoteType, StopTick);
+
+	// persist on next world copy
+	CCharacter *pGameChr = m_GameWorld.GetCharacterById(ClientId);
+	if(pGameChr)
+		pGameChr->SetEmote(EmoteType, StopTick);
+}
+
+void CGameClient::LegacyDetectEmoticonDelay(int ClientId, int Tick)
+{
+	// Server sent us the info, no heuristics required
+	if(m_ReceivedEmoteInfoPacket)
+		return;
+
+	// Assuming vanilla 3s by default, if Sv_EmoteInfo missing -> Detect delay quickly by server confirmation for any player
+	const int DelayTicks = (g_Config.m_SvEmoticonMsDelay * Client()->GameTickSpeed()) / 1000;
+	const int Diff = Tick - m_aClients[ClientId].m_LastRecvEmoticon;
+	m_aClients[ClientId].m_LastRecvEmoticon = Tick;
+	if(Diff > 0 && Diff < DelayTicks)
+		g_Config.m_SvEmoticonMsDelay = (Diff * 1000) / Client()->GameTickSpeed();
 }
 
 void CGameClient::DetectStrongHook()

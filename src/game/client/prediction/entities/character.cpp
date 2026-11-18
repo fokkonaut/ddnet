@@ -545,6 +545,10 @@ void CCharacter::OnPredictedInput(const CNetObj_PlayerInput *pNewInput)
 		return;
 	}
 
+	// check for changes
+	if(mem_comp(&m_SavedInput, pNewInput, sizeof(CNetObj_PlayerInput)) != 0)
+		m_LastAction = GameWorld()->GameTick();
+
 	// copy new input
 	const int PrevTargetX = m_Input.m_TargetX;
 	const int PrevTargetY = m_Input.m_TargetY;
@@ -627,6 +631,12 @@ void CCharacter::ResetInput()
 
 void CCharacter::PreTick()
 {
+	// set emote
+	if(m_EmoteStop < GameWorld()->GameTick())
+	{
+		SetEmote(GetDefaultEmote(), -1);
+	}
+
 	DDRaceTick();
 
 	m_Core.m_Input = m_Input;
@@ -672,10 +682,16 @@ void CCharacter::TickDeferred()
 	m_Core.Move();
 	m_Core.Quantize();
 	m_Pos = m_Core.m_Pos;
+	m_Emote = DetermineEyeEmote();
 }
 
 bool CCharacter::TakeDamage(vec2 Force, int Dmg, int From, int Weapon)
 {
+	if(Dmg)
+	{
+		SetEmote(EMOTE_PAIN, GameWorld()->GameTick() + 500 * GameWorld()->GameTickSpeed() / 1000);
+	}
+
 	vec2 Temp = m_Core.m_Vel + Force;
 	m_Core.m_Vel = ClampVel(m_MoveRestrictions, Temp);
 	return true;
@@ -1339,7 +1355,7 @@ CCharacter::CCharacter(CGameWorld *pGameWorld, int Id, CNetObj_Character *pChar,
 	m_LatestPrevInput = m_LatestInput = m_PrevInput = m_SavedInput = m_Input;
 
 	ResetPrediction();
-	Read(pChar, pExtended, false);
+	Read(pChar, pExtended, nullptr);
 }
 
 void CCharacter::AntiPingInterference(int ClientId, bool DisallowReset, bool HasToBeUnfrozen)
@@ -1404,17 +1420,40 @@ void CCharacter::ResetPrediction()
 	m_LastWeaponSwitchTick = 0;
 	m_LastTuneZoneTick = 0;
 	m_Interfering = false;
+	m_EyeEmoteEnabled = true;
+	m_EmoteType = EMOTE_NORMAL;
+	m_EmoteStop = -1;
+	m_OverrideDefEmote = -1;
+	m_Emote = EMOTE_NORMAL;
+	m_Afk = true;
+	m_Paused = false;
+	m_LastAction = -1;
+	m_UnpredictedEmote = EMOTE_NORMAL;
+	m_PrevUnpredictedEmote = EMOTE_NORMAL;
+	m_PredictedDefEmote = EMOTE_NORMAL;
+	m_PredictedDefEmoteTick = 0;
 }
 
-void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, bool IsLocal)
+void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, CCharacterCore::CExtData *pData)
 {
 	m_Core.Read((const CNetObj_CharacterCore *)pChar);
-	m_IsLocal = IsLocal;
+	if(pData)
+	{
+		m_IsLocal = pData->m_IsLocal;
+		m_Afk = pData->m_Afk;
+		m_Paused = pData->m_Paused;
+	}
 
 	if(pExtended)
 	{
 		SetSolo(pExtended->m_Flags & CHARACTERFLAG_SOLO);
 		SetSuper(pExtended->m_Flags & CHARACTERFLAG_SUPER);
+
+		m_OverrideDefEmote = pExtended->m_OverrideDefEmote;
+		if(m_OverrideDefEmote != -1) // -1 is only on servers not sending these values at all. keep eyeemote enabled for older servers
+		{
+			m_EyeEmoteEnabled = pExtended->m_Flags & CHARACTERFLAG_EYEEMOTE_ENABLED;
+		}
 
 		m_TeleCheckpoint = pExtended->m_TeleCheckpoint;
 		m_StrongWeakId = pExtended->m_StrongWeakId;
@@ -1541,6 +1580,19 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 		m_TuneZoneOverride = TuneZone::OVERRIDE_NONE;
 	}
 
+	m_UnpredictedEmote = pChar->m_Emote;
+	if(m_OverrideDefEmote == -1)
+	{
+		// Predicted emotes, backwards compatibility. Allow updating default emote in freeze too, but don't override emote normal.
+		const bool HadEmoteNormalBeforeFreeze = m_FreezeTime && (m_UnpredictedEmote == EMOTE_BLINK && m_PredictedDefEmote == EMOTE_NORMAL);
+		const bool CancelNewPred = m_PrevUnpredictedEmote != m_UnpredictedEmote;
+		if(m_EmoteStop != -1 || m_Afk || HadEmoteNormalBeforeFreeze || CancelNewPred)
+			m_PredictedDefEmoteTick = GameWorld()->GameTick();
+		else if(m_PredictedDefEmoteTick != -1 && m_PredictedDefEmoteTick + GameWorld()->GameTickSpeed() / 2 < GameWorld()->GameTick())
+			m_PredictedDefEmote = m_UnpredictedEmote;
+	}
+	m_PrevUnpredictedEmote = m_UnpredictedEmote;
+
 	vec2 PosBefore = m_Pos;
 	m_Pos = m_Core.m_Pos;
 
@@ -1572,7 +1624,7 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 	}
 
 	// reset all input except direction and hook for non-local players (as in vanilla prediction)
-	if(!IsLocal)
+	if(!m_IsLocal)
 	{
 		mem_zero(&m_Input, sizeof(m_Input));
 		mem_zero(&m_SavedInput, sizeof(m_SavedInput));
@@ -1593,7 +1645,7 @@ void CCharacter::Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtende
 
 	// in most cases the reload timer can be determined from the last attack tick
 	// (this is only needed for autofire weapons to prevent the predicted reload timer from desyncing)
-	if(IsLocal && m_Core.m_ActiveWeapon != -1 && m_Core.m_ActiveWeapon != WEAPON_HAMMER && !m_Core.m_aWeapons[WEAPON_NINJA].m_Got)
+	if(m_IsLocal && m_Core.m_ActiveWeapon != -1 && m_Core.m_ActiveWeapon != WEAPON_HAMMER && !m_Core.m_aWeapons[WEAPON_NINJA].m_Got)
 	{
 		if(std::max(m_LastTuneZoneTick, m_LastWeaponSwitchTick) + GameWorld()->GameTickSpeed() < GameWorld()->GameTick())
 		{
@@ -1614,6 +1666,44 @@ void CCharacter::SetCoreWorld(CGameWorld *pGameWorld)
 bool CCharacter::Match(CCharacter *pChar) const
 {
 	return distance(pChar->m_Core.m_Pos, m_Core.m_Pos) <= 32.f;
+}
+
+int CCharacter::GetDefaultEmote() const
+{
+	if(m_OverrideDefEmote != -1)
+		return m_OverrideDefEmote;
+	return m_PredictedDefEmote;
+}
+
+void CCharacter::SetEmote(int Emote, int Tick)
+{
+	m_EmoteType = Emote;
+	m_EmoteStop = Tick;
+}
+
+int CCharacter::DetermineEyeEmote()
+{
+	if(!g_Config.m_ClPredictEmotes || !GameWorld()->m_WorldConfig.m_PredictEyeEmote)
+		return m_UnpredictedEmote;
+
+	if(m_Afk || m_Paused)
+		return (m_Core.m_DeepFrozen || m_FreezeTime > 0) ? EMOTE_NORMAL : EMOTE_BLINK;
+
+	if(m_EmoteType != EMOTE_NORMAL) // user manually set an eye emote using /emote
+		return m_EmoteType;
+
+	const bool IsFrozen = m_Core.m_DeepFrozen || m_FreezeTime > 0 || m_Core.m_LiveFrozen;
+	if(IsFrozen)
+		return (m_Core.m_DeepFrozen || m_Core.m_LiveFrozen) ? EMOTE_PAIN : EMOTE_BLINK;
+
+	const bool HasNinjajetpack = m_NinjaJetpack && m_Core.m_Jetpack && m_Core.m_ActiveWeapon == WEAPON_GUN;
+	if(HasNinjajetpack && !m_Core.m_DeepFrozen && m_FreezeTime == 0 && !m_Core.m_HasTelegunGun)
+		return EMOTE_HAPPY;
+
+	if(5 * GameWorld()->GameTickSpeed() - ((GameWorld()->GameTick() - m_LastAction) % (5 * GameWorld()->GameTickSpeed())) < 5)
+		return EMOTE_BLINK;
+
+	return EMOTE_NORMAL;
 }
 
 void CCharacter::SetActiveWeapon(int ActiveWeapon)
